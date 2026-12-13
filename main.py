@@ -55,9 +55,15 @@ def main() -> None:
     if st.session_state.get("show_add_expense"):
         ui_components.add_expense_form(conn)
 
+    # Yearly summary for the selected year (collapsed until opened)
+    selected_year = st.session_state.get("selected_year")
+    if selected_year:
+        ui_components.render_yearly_summary(conn, int(selected_year))
+
     # Fetch and display data for the selected month
     monthly_df = db_operations.get_expenses_by_month(conn, selected_month)
     charts.plot_month_bar_chart(monthly_df)
+    ui_components.render_monthly_summary(conn, selected_month, monthly_df)
     ui_components.render_expense_table(monthly_df)
 
 

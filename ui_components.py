@@ -147,6 +147,140 @@ def render_year_month_picker(conn) -> Optional[str]:
 render_month_tiles = render_year_month_picker
 
 
+def _money(value: float) -> str:
+    return f"${value:,.2f}"
+
+
+def _category_breakdown(df: pd.DataFrame) -> pd.DataFrame:
+    """Total and share per category, highest first."""
+    if df.empty:
+        return pd.DataFrame(columns=["Category", "Total", "Share"])
+    grouped = (
+        df.groupby("category")["amount"].sum().sort_values(ascending=False)
+    )
+    total = grouped.sum()
+    return pd.DataFrame(
+        {
+            "Category": grouped.index,
+            "Total": grouped.values,
+            "Share": (grouped.values / total * 100) if total else 0,
+        }
+    )
+
+
+def render_yearly_summary(conn, year: int) -> None:
+    """Expandable yearly expense summary for the selected year."""
+    with st.expander(f"{year} yearly summary"):
+        df = db_operations.get_expenses_by_year(conn, year)
+        if df.empty:
+            st.info(f"No expenses recorded in {year}.")
+            return
+
+        df = df.copy()
+        df["date"] = pd.to_datetime(df["date"])
+        total = float(df["amount"].sum())
+        monthly = df.groupby(df["date"].dt.month)["amount"].agg(["sum", "count"])
+        active_months = len(monthly)
+        highest_month = int(monthly["sum"].idxmax())
+
+        cols = st.columns(4)
+        cols[0].metric("Year total", _money(total))
+        cols[1].metric("Avg / active month", _money(total / active_months))
+        cols[2].metric(
+            "Highest month",
+            f"{MONTH_NAMES[highest_month - 1]} {_money(float(monthly.loc[highest_month, 'sum']))}",
+        )
+        cols[3].metric("Expenses", f"{len(df)}")
+
+        st.markdown("**Month by month**")
+        rows = []
+        for month in range(1, 13):
+            month_total = float(monthly["sum"].get(month, 0.0))
+            rows.append(
+                {
+                    "Month": MONTH_NAMES[month - 1],
+                    "Total": month_total,
+                    "Expenses": int(monthly["count"].get(month, 0)),
+                    "Share of year": (month_total / total * 100) if total else 0,
+                }
+            )
+        monthly_table = pd.DataFrame(rows)
+        st.dataframe(
+            monthly_table.style.format(
+                {"Total": "${:,.2f}", "Share of year": "{:.1f}%"}
+            ),
+            use_container_width=True,
+            hide_index=True,
+        )
+
+        st.markdown("**By category**")
+        breakdown = _category_breakdown(df)
+        st.bar_chart(breakdown.set_index("Category")["Total"])
+        st.dataframe(
+            breakdown.style.format({"Total": "${:,.2f}", "Share": "{:.1f}%"}),
+            use_container_width=True,
+            hide_index=True,
+        )
+
+
+def render_monthly_summary(conn, month_label: str, df: pd.DataFrame) -> None:
+    """Expandable summary details for the selected month."""
+    parsed = _parse_month_label(month_label)
+    title = (
+        f"{MONTH_NAMES[parsed.month - 1]} {parsed.year} summary"
+        if parsed
+        else "Monthly summary"
+    )
+    with st.expander(title):
+        if df is None or df.empty:
+            st.info("No expenses recorded this month.")
+            return
+
+        total = float(df["amount"].sum())
+        breakdown = _category_breakdown(df)
+        top = breakdown.iloc[0]
+        largest = df.loc[df["amount"].idxmax()]
+
+        delta = None
+        if parsed is not None:
+            prev_year = parsed.year - (1 if parsed.month == 1 else 0)
+            prev_month = 12 if parsed.month == 1 else parsed.month - 1
+            prev_df = db_operations.get_expenses_by_month(
+                conn, _month_label(prev_year, prev_month)
+            )
+            prev_total = float(prev_df["amount"].sum()) if not prev_df.empty else 0.0
+            if prev_total:
+                delta = f"{(total - prev_total) / prev_total * 100:+.1f}% vs prev month"
+
+        days_in_month = (
+            dt.date(parsed.year + (parsed.month == 12), parsed.month % 12 + 1, 1)
+            - dt.date(parsed.year, parsed.month, 1)
+        ).days if parsed else 30
+
+        cols = st.columns(4)
+        cols[0].metric("Month total", _money(total), delta=delta)
+        cols[1].metric("Expenses", f"{len(df)}")
+        cols[2].metric("Avg / day", _money(total / days_in_month))
+        cols[3].metric(
+            "Top category",
+            f"{top['Category']} {_money(float(top['Total']))}",
+            delta=f"{float(top['Share']):.0f}% of month",
+            delta_color="off",
+        )
+
+        st.markdown(
+            f"**Largest expense:** {_money(float(largest['amount']))} "
+            f"({largest['category']}, {largest['date']})"
+        )
+        st.markdown("**By category**")
+        st.bar_chart(breakdown.set_index("Category")["Total"])
+        st.dataframe(
+            breakdown.style.format({"Total": "${:,.2f}", "Share": "{:.1f}%"}),
+            use_container_width=True,
+            hide_index=True,
+        )
+
+
 def add_expense_form(conn) -> None:
     """Render a form for adding a new expense."""
     st.subheader("Add Expense")
