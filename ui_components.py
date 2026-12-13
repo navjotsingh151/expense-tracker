@@ -375,14 +375,14 @@ def add_expense_form(conn) -> None:
 
 
 def render_expense_table(df: pd.DataFrame, month_label: str = "") -> None:
-    """Display expenses newest first, with category filter and receipt links."""
+    """Display expenses start-to-end of month, with filter and receipt links."""
     if df is None or df.empty:
         st.info("No expenses for this month.")
         return
 
     display = df.copy()
     display["date"] = pd.to_datetime(display["date"])
-    display = display.sort_values("date", ascending=False)
+    display = display.sort_values("date", ascending=True)
 
     categories = sorted(display["category"].dropna().unique())
     selected = st.multiselect(
