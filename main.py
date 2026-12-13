@@ -48,8 +48,8 @@ def main() -> None:
             st.session_state["show_add_expense"] = True
         st.markdown("</div>", unsafe_allow_html=True)
 
-    # Month selection tiles
-    selected_month = ui_components.render_month_tiles(conn)
+    # Year selector plus month grid for the selected year
+    selected_month = ui_components.render_year_month_picker(conn)
 
     # Display modal form if triggered
     if st.session_state.get("show_add_expense"):
