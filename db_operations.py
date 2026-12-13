@@ -72,6 +72,7 @@ def add_category(conn: Client, name: str) -> bool:
     name = name.upper()
     try:
         conn.table("categories").insert({"name": name}).execute()
+        clear_data_cache()
         return True
     except Exception:
         # A uniqueness violation (or any other error) results in False to
@@ -79,10 +80,10 @@ def add_category(conn: Client, name: str) -> bool:
         return False
 
 
-def get_categories(conn: Client) -> List[str]:
+def _fetch_categories(_conn: Client) -> List[str]:
     """Return a list of existing categories sorted alphabetically."""
 
-    resp = conn.table("categories").select("name").order("name").execute()
+    resp = _conn.table("categories").select("name").order("name").execute()
     return [row["name"] for row in resp.data or []]
 
 
@@ -113,12 +114,13 @@ def add_expense(
             "receipt_url": receipt_url,
         }
     ).execute()
+    clear_data_cache()
 
 
-def get_month_totals(conn: Client) -> pd.DataFrame:
+def _fetch_month_totals(_conn: Client) -> pd.DataFrame:
     """Return a DataFrame with months and their total expenses."""
 
-    resp = conn.table("expenses").select("date, amount").execute()
+    resp = _conn.table("expenses").select("date, amount").execute()
     df = pd.DataFrame(resp.data)
     if df.empty:
         return df
@@ -131,7 +133,7 @@ def get_month_totals(conn: Client) -> pd.DataFrame:
     return grouped[["month", "total"]]
 
 
-def get_expenses_by_month(conn: Client, month: str) -> pd.DataFrame:
+def _fetch_expenses_by_month(_conn: Client, month: str) -> pd.DataFrame:
     """Return expenses for a given month (MMM-YY)."""
 
     if not month:
@@ -141,7 +143,7 @@ def get_expenses_by_month(conn: Client, month: str) -> pd.DataFrame:
     # expenses on the final day of the selected month are included.
     end = (start + pd.offsets.MonthBegin(1)).to_pydatetime()
     resp = (
-        conn.table("expenses")
+        _conn.table("expenses")
         .select("date, amount, receipt_url, categories(name)")
         .gte("date", start.date().isoformat())
         .lt("date", end.date().isoformat())
@@ -160,12 +162,12 @@ def get_expenses_by_month(conn: Client, month: str) -> pd.DataFrame:
     return pd.DataFrame(records)
 
 
-def get_expenses_by_year(conn: Client, year: int) -> pd.DataFrame:
+def _fetch_expenses_by_year(_conn: Client, year: int) -> pd.DataFrame:
     """Return all expenses in a calendar year with category names."""
     start = date(year, 1, 1)
     end = date(year + 1, 1, 1)
     resp = (
-        conn.table("expenses")
+        _conn.table("expenses")
         .select("date, amount, categories(name)")
         .gte("date", start.isoformat())
         .lt("date", end.isoformat())
@@ -181,3 +183,64 @@ def get_expenses_by_year(conn: Client, year: int) -> pd.DataFrame:
         for r in resp.data or []
     ]
     return pd.DataFrame(records, columns=["date", "category", "amount"])
+
+
+# --- Cached read layer -------------------------------------------------------
+# Every page interaction reruns the whole script, so without caching each
+# click re-queries Supabase several times. Reads are cached for 5 minutes
+# and cleared immediately whenever an expense or category is added, so the
+# page never shows stale totals after a save. The underscore-prefixed
+# connection argument tells Streamlit not to hash the client.
+
+_CACHE_TTL_SECONDS = 300
+
+
+@st.cache_data(ttl=_CACHE_TTL_SECONDS, show_spinner=False)
+def _cached_categories(_conn: Client) -> List[str]:
+    return _fetch_categories(_conn)
+
+
+@st.cache_data(ttl=_CACHE_TTL_SECONDS, show_spinner=False)
+def _cached_month_totals(_conn: Client) -> pd.DataFrame:
+    return _fetch_month_totals(_conn)
+
+
+@st.cache_data(ttl=_CACHE_TTL_SECONDS, show_spinner=False)
+def _cached_expenses_by_month(_conn: Client, month: str) -> pd.DataFrame:
+    return _fetch_expenses_by_month(_conn, month)
+
+
+@st.cache_data(ttl=_CACHE_TTL_SECONDS, show_spinner=False)
+def _cached_expenses_by_year(_conn: Client, year: int) -> pd.DataFrame:
+    return _fetch_expenses_by_year(_conn, year)
+
+
+def clear_data_cache() -> None:
+    """Drop all cached reads; called after every write."""
+    for cached in (
+        _cached_categories,
+        _cached_month_totals,
+        _cached_expenses_by_month,
+        _cached_expenses_by_year,
+    ):
+        cached.clear()
+
+
+def get_categories(conn: Client) -> List[str]:
+    """Return existing categories sorted alphabetically (cached)."""
+    return list(_cached_categories(conn))
+
+
+def get_month_totals(conn: Client) -> pd.DataFrame:
+    """Return months and their total expenses (cached)."""
+    return _cached_month_totals(conn).copy()
+
+
+def get_expenses_by_month(conn: Client, month: str) -> pd.DataFrame:
+    """Return expenses for a given month, MMM-YY (cached)."""
+    return _cached_expenses_by_month(conn, month).copy()
+
+
+def get_expenses_by_year(conn: Client, year: int) -> pd.DataFrame:
+    """Return all expenses in a calendar year (cached)."""
+    return _cached_expenses_by_year(conn, year).copy()
