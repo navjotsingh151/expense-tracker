@@ -16,9 +16,8 @@ import dropbox_upload
 
 
 def _debug(msg: str) -> None:
-    """Print and display a debug message."""
+    """Log to the server console only; never shown on the page."""
     print(msg)
-    st.write(msg)
 
 
 def _rerun() -> None:
@@ -32,15 +31,18 @@ def _rerun() -> None:
 def render_login(conn: Client) -> None:
     """Display a login form and set session state on success."""
 
-    st.title("Login")
-    username = st.text_input("Username")
-    password = st.text_input("Password", type="password")
-    if st.button("Login"):
-        if db_operations.validate_user(conn, username, password):
-            st.session_state["authenticated"] = True
-            _rerun()
-        else:
-            st.error("Invalid credentials")
+    _, center, _ = st.columns([1, 2, 1])
+    with center:
+        st.subheader("Login")
+        username = st.text_input("Username")
+        password = st.text_input("Password", type="password")
+        if st.button("Login"):
+            if db_operations.validate_user(conn, username, password):
+                st.session_state["authenticated"] = True
+                st.session_state["username"] = username
+                _rerun()
+            else:
+                st.error("Invalid credentials")
 
 MONTH_NAMES = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -306,7 +308,7 @@ def add_expense_form(conn) -> None:
         submitted = st.form_submit_button("Save Expense")
         cancel = st.form_submit_button("Cancel")
         if submitted:
-            _debug("DEBUG: Save Expense clicked")
+            _debug("Save Expense clicked")
             try:
                 cleaned = re.sub(r"[^0-9.]", "", amount_str)
                 amount = float(cleaned)
@@ -317,16 +319,16 @@ def add_expense_form(conn) -> None:
             else:
                 receipt_url = None
                 if receipt is not None:
-                    _debug(f"DEBUG: Uploading receipt {receipt.name}")
+                    _debug(f"Uploading receipt {receipt.name}")
                     extension = Path(receipt.name).suffix
                     category_part = re.sub(r"[^A-Za-z0-9]+", "_", category.strip())
                     date_part = date.strftime("%d-%m-%Y")
                     amount_part = f"{amount:.2f}"
                     filename = f"{category_part}-{date_part}:{amount_part}{extension}"
                     receipt_url = dropbox_upload.upload_file(receipt, filename)
-                    _debug(f"DEBUG: Receipt URL returned: {receipt_url}")
+                    _debug(f"Receipt URL returned: {receipt_url}")
                 db_operations.add_expense(conn, amount, category, date, receipt_url)
-                _debug("DEBUG: Expense saved to database")
+                _debug("Expense saved to database")
                 st.success("Expense added.")
                 st.session_state["show_add_expense"] = False
                 _rerun()

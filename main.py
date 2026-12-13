@@ -26,27 +26,39 @@ def main() -> None:
             box-shadow: 0 2px 3px rgba(0,0,0,0.2);
             transform: translateY(2px);
         }
+        #MainMenu {visibility: hidden;}
+        footer {visibility: hidden;}
         </style>
         """,
         unsafe_allow_html=True,
     )
 
-    st.markdown("<h1 style='text-align:center;'>Expense Tracker - Inc</h1>", unsafe_allow_html=True)
-
     conn = db_operations.get_connection()
     db_operations.init_db(conn)
 
     if not st.session_state.get("authenticated"):
+        st.markdown(
+            "<h1 style='text-align:center;'>Expense Tracker - Inc</h1>",
+            unsafe_allow_html=True,
+        )
         ui_components.render_login(conn)
         return
 
-    # Top-right Add Expense button
-    header_cols = st.columns([5, 1])
+    # Header row: title left, actions right
+    header_cols = st.columns([5, 1, 1])
+    with header_cols[0]:
+        st.markdown("## Expense Tracker - Inc")
     with header_cols[1]:
-        st.markdown('<div class="add-expense-btn">', unsafe_allow_html=True)
-        if st.button("Add Expense"):
+        if st.button("Add Expense", type="primary", use_container_width=True):
             st.session_state["show_add_expense"] = True
-        st.markdown("</div>", unsafe_allow_html=True)
+    with header_cols[2]:
+        if st.button("Logout", use_container_width=True):
+            for key in list(st.session_state.keys()):
+                del st.session_state[key]
+            if hasattr(st, "rerun"):
+                st.rerun()
+            else:  # pragma: no cover - legacy fallback
+                st.experimental_rerun()
 
     # Year selector plus month grid for the selected year
     selected_month = ui_components.render_year_month_picker(conn)
