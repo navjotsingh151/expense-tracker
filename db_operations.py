@@ -157,3 +157,26 @@ def get_expenses_by_month(conn: Client, month: str) -> pd.DataFrame:
         for r in resp.data or []
     ]
     return pd.DataFrame(records)
+
+
+def get_expenses_by_year(conn: Client, year: int) -> pd.DataFrame:
+    """Return all expenses in a calendar year with category names."""
+    start = date(year, 1, 1)
+    end = date(year + 1, 1, 1)
+    resp = (
+        conn.table("expenses")
+        .select("date, amount, categories(name)")
+        .gte("date", start.isoformat())
+        .lt("date", end.isoformat())
+        .order("date")
+        .execute()
+    )
+    records = [
+        {
+            "date": r["date"],
+            "category": (r.get("categories") or {}).get("name"),
+            "amount": r["amount"],
+        }
+        for r in resp.data or []
+    ]
+    return pd.DataFrame(records, columns=["date", "category", "amount"])
