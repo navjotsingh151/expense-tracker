@@ -74,7 +74,14 @@ def main() -> None:
 
     # Fetch and display data for the selected month
     monthly_df = db_operations.get_expenses_by_month(conn, selected_month)
-    charts.plot_month_bar_chart(monthly_df)
+    ui_components.render_kpi_cards(conn, selected_month, monthly_df)
+    chart_cols = st.columns(2)
+    with chart_cols[0]:
+        st.markdown("**Spending by category**")
+        charts.plot_category_chart(monthly_df)
+    with chart_cols[1]:
+        st.markdown("**Cumulative spending**")
+        charts.plot_cumulative_chart(monthly_df)
     ui_components.render_monthly_summary(conn, selected_month, monthly_df)
     ui_components.render_expense_table(monthly_df)
 

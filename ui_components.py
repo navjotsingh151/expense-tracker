@@ -170,6 +170,43 @@ def _category_breakdown(df: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def render_kpi_cards(conn, month_label: str, df: pd.DataFrame) -> None:
+    """At-a-glance KPI cards for the selected month."""
+    parsed = _parse_month_label(month_label)
+    total = float(df["amount"].sum()) if df is not None and not df.empty else 0.0
+    count = len(df) if df is not None else 0
+
+    delta = None
+    if parsed is not None:
+        prev_year = parsed.year - (1 if parsed.month == 1 else 0)
+        prev_month = 12 if parsed.month == 1 else parsed.month - 1
+        prev_df = db_operations.get_expenses_by_month(
+            conn, _month_label(prev_year, prev_month)
+        )
+        prev_total = float(prev_df["amount"].sum()) if not prev_df.empty else 0.0
+        if prev_total:
+            delta = f"{(total - prev_total) / prev_total * 100:+.1f}% vs prev month"
+
+    days_in_month = (
+        dt.date(parsed.year + (parsed.month == 12), parsed.month % 12 + 1, 1)
+        - dt.date(parsed.year, parsed.month, 1)
+    ).days if parsed else 30
+
+    if count:
+        breakdown = _category_breakdown(df)
+        top = breakdown.iloc[0]
+        top_label = f"{top['Category']} {_money(float(top['Total']))}"
+        top_delta = f"{float(top['Share']):.0f}% of month"
+    else:
+        top_label, top_delta = "—", None
+
+    cols = st.columns(4)
+    cols[0].metric("Month total", _money(total), delta=delta)
+    cols[1].metric("Expenses", f"{count}")
+    cols[2].metric("Avg / day", _money(total / days_in_month))
+    cols[3].metric("Top category", top_label, delta=top_delta, delta_color="off")
+
+
 def render_yearly_summary(conn, year: int) -> None:
     """Expandable yearly expense summary for the selected year."""
     with st.expander(f"{year} yearly summary"):
