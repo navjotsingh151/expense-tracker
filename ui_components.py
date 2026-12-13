@@ -71,9 +71,11 @@ def render_year_month_picker(conn) -> Optional[str]:
     """
     months_df = db_operations.get_month_totals(conn)
 
-    totals: dict[tuple[int, int], float] = {}
-    if not months_df.empty:
-        for label, total in zip(months_df["month"], months_df["total"]):
+    totals = {}
+    if months_df is not None and not months_df.empty:
+        for label, total in zip(
+            months_df.get("month", []), months_df.get("total", [])
+        ):
             parsed = _parse_month_label(label)
             if parsed is not None:
                 totals[(parsed.year, parsed.month)] = float(total)
@@ -93,16 +95,24 @@ def render_year_month_picker(conn) -> Optional[str]:
     if st.session_state.get("selected_year") not in years:
         st.session_state["selected_year"] = selected.year
 
-    year = st.segmented_control(
-        "Year",
-        years,
-        key="selected_year",
-        label_visibility="collapsed",
-    )
-    if year is None:  # segmented control was deselected; keep showing
-        # the selected month's year without writing to the widget's
-        # session-state key after it has been instantiated.
-        year = selected.year
+    year = st.session_state["selected_year"]
+
+    # Year pills as plain buttons: st.segmented_control is not available
+    # in older Streamlit versions and raised AttributeError in production.
+    year_cols = st.columns(len(years))
+    for col, candidate in zip(year_cols, years):
+        with col:
+            if st.button(
+                str(candidate),
+                key=f"year_{candidate}",
+                type="primary" if candidate == year else "secondary",
+                use_container_width=True,
+            ):
+                st.session_state["selected_year"] = candidate
+                months_in_year = [m for (y, m) in totals if y == candidate]
+                month = max(months_in_year) if months_in_year else today.month
+                st.session_state["selected_month"] = _month_label(candidate, month)
+                _rerun()
 
     if year != selected.year:
         months_in_year = [m for (y, m) in totals if y == year]
