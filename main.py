@@ -64,6 +64,8 @@ def main() -> None:
     selected_month = ui_components.render_year_month_picker(conn)
 
     # Display modal form if triggered
+    if st.session_state.pop("expense_added", False):
+        st.success("Expense added.")
     if st.session_state.get("show_add_expense"):
         ui_components.add_expense_form(conn)
 
