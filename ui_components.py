@@ -42,33 +42,99 @@ def render_login(conn: Client) -> None:
         else:
             st.error("Invalid credentials")
 
-def render_month_tiles(conn) -> Optional[str]:
-    """Render scrollable month tiles and return the selected month."""
+MONTH_NAMES = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+]
+
+
+def _parse_month_label(label: str) -> Optional[dt.date]:
+    """Parse a ``MMM-YY`` month label into the first day of that month."""
+    try:
+        return dt.datetime.strptime(label, "%b-%y").date().replace(day=1)
+    except (TypeError, ValueError):
+        return None
+
+
+def _month_label(year: int, month: int) -> str:
+    """Return the ``MMM-YY`` label used by the database helpers."""
+    return dt.date(year, month, 1).strftime("%b-%y")
+
+
+def render_year_month_picker(conn) -> Optional[str]:
+    """Render a year selector plus a 12-month grid.
+
+    Only the selected year's months are shown, so the home page stays the
+    same height no matter how much history accumulates. Months without
+    expenses are visible but disabled. Returns the selected month as a
+    ``MMM-YY`` label, matching ``db_operations.get_expenses_by_month``.
+    """
     months_df = db_operations.get_month_totals(conn)
-    months = months_df["month"].tolist() if not months_df.empty else []
-    totals = months_df["total"].tolist() if not months_df.empty else []
-    if "selected_month" not in st.session_state:
-        st.session_state["selected_month"] = (
-            months[-1] if months else dt.datetime.now().strftime("%b-%y")
+
+    totals: dict[tuple[int, int], float] = {}
+    if not months_df.empty:
+        for label, total in zip(months_df["month"], months_df["total"]):
+            parsed = _parse_month_label(label)
+            if parsed is not None:
+                totals[(parsed.year, parsed.month)] = float(total)
+
+    today = dt.date.today()
+    # Always offer the current year, even before its first expense exists.
+    years = sorted({year for year, _ in totals} | {today.year})
+
+    selected = _parse_month_label(st.session_state.get("selected_month", ""))
+    if selected is None or (selected.year, selected.month) not in totals:
+        latest = max(totals) if totals else (today.year, today.month)
+        selected = dt.date(latest[0], latest[1], 1)
+        st.session_state["selected_month"] = _month_label(
+            selected.year, selected.month
         )
-    st.markdown(
-        """
-        <style>
-        div[data-testid="stHorizontalBlock"] {overflow-x: auto;}
-        div[data-testid="column"] {min-width: 110px;}
-        .month-tile button {width:100%; height:60px;}
-        </style>
-        """,
-        unsafe_allow_html=True,
+
+    if st.session_state.get("selected_year") not in years:
+        st.session_state["selected_year"] = selected.year
+
+    year = st.segmented_control(
+        "Year",
+        years,
+        key="selected_year",
+        label_visibility="collapsed",
     )
-    cols = st.columns(len(months) if months else 1)
-    for i, (month, total) in enumerate(zip(months, totals)):
-        with cols[i]:
-            label = f"""{month}
-            \n${total:.2f}"""
-            if st.button(label, key=f"month_{month}"):
-                st.session_state["selected_month"] = month
+    if year is None:  # segmented control was deselected; keep showing
+        # the selected month's year without writing to the widget's
+        # session-state key after it has been instantiated.
+        year = selected.year
+
+    if year != selected.year:
+        months_in_year = [m for (y, m) in totals if y == year]
+        month = max(months_in_year) if months_in_year else today.month
+        selected = dt.date(year, month, 1)
+        st.session_state["selected_month"] = _month_label(year, month)
+
+    for row_start in range(1, 13, 4):
+        cols = st.columns(4)
+        for offset, col in enumerate(cols):
+            month = row_start + offset
+            total = totals.get((year, month))
+            is_selected = (year, month) == (selected.year, selected.month)
+            label = MONTH_NAMES[month - 1]
+            if total is not None:
+                label += f"\n${total:,.0f}"
+            with col:
+                if st.button(
+                    label,
+                    key=f"month_{year}_{month}",
+                    type="primary" if is_selected else "secondary",
+                    disabled=total is None,
+                    use_container_width=True,
+                ):
+                    st.session_state["selected_month"] = _month_label(year, month)
+                    _rerun()
+
     return st.session_state.get("selected_month")
+
+
+# Backwards-compatible alias for the previous name.
+render_month_tiles = render_year_month_picker
 
 
 def add_expense_form(conn) -> None:
