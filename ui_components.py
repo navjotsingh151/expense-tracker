@@ -320,15 +320,43 @@ def render_monthly_summary(conn, month_label: str, df: pd.DataFrame) -> None:
         )
 
 
+def _close_add_expense() -> None:
+    """Reset dialog fields for the next open.
+
+    Bumping the form nonce gives every field a fresh widget key, so the
+    previous amount/receipt/category/date never carry over (the old form
+    cleared itself with clear_on_submit; the dialog must do it manually).
+    """
+    st.session_state["add_expense_nonce"] = (
+        st.session_state.get("add_expense_nonce", 0) + 1
+    )
+
+
+def _rerun_app() -> None:
+    """Rerun the whole app, closing any open dialog.
+
+    A plain rerun inside a dialog only reruns the dialog fragment, which
+    leaves the popup open and lets it reappear on later interactions.
+    """
+    try:
+        st.rerun(scope="app")
+    except TypeError:  # older Streamlit without scope
+        _rerun()
+
+
 def _add_expense_body(conn) -> None:
     """Add-expense fields, shared by the dialog and the inline fallback."""
+    nonce = st.session_state.get("add_expense_nonce", 0)
     amount = st.number_input(
-        "Amount", min_value=0.0, step=0.01, format="%.2f", key="amount_input"
+        "Amount", min_value=0.0, step=0.01, format="%.2f",
+        key=f"amount_input_{nonce}",
     )
     categories = db_operations.get_categories(conn)
-    category = st.selectbox("Category", categories)
+    category = st.selectbox("Category", categories, key=f"category_input_{nonce}")
     with st.expander("Add a new category"):
-        new_category = st.text_input("New Category (uppercase)")
+        new_category = st.text_input(
+            "New Category (uppercase)", key=f"new_category_input_{nonce}"
+        )
         if st.button("Add Category") and new_category:
             added = db_operations.add_category(conn, new_category.strip().upper())
             if added:
@@ -336,9 +364,12 @@ def _add_expense_body(conn) -> None:
             else:
                 st.warning("Category already exists.")
             _rerun()
-    date = st.date_input("Date of expense", dt.date.today())
+    date = st.date_input(
+        "Date of expense", dt.date.today(), key=f"date_input_{nonce}"
+    )
     receipt = st.file_uploader(
-        "Upload receipt", type=["png", "jpg", "jpeg", "pdf"]
+        "Upload receipt", type=["png", "jpg", "jpeg", "pdf"],
+        key=f"receipt_input_{nonce}",
     )
     if receipt is not None and receipt.type.startswith("image/"):
         try:
@@ -370,18 +401,27 @@ def _add_expense_body(conn) -> None:
             _debug(f"Receipt URL returned: {receipt_url}")
         db_operations.add_expense(conn, amount, category, date, receipt_url)
         _debug("Expense saved to database")
-        st.session_state["show_add_expense"] = False
+        _close_add_expense()
         st.session_state["expense_added"] = True
-        _rerun()
+        _rerun_app()
     elif cancel:
-        st.session_state["show_add_expense"] = False
-        _rerun()
+        _close_add_expense()
+        _rerun_app()
 
 
 def add_expense_form(conn) -> None:
     """Render the add-expense dialog, falling back to inline on old versions."""
     if hasattr(st, "dialog"):
-        @st.dialog("Add Expense")
+        # on_dismiss resets the fields when the popup is closed via
+        # X / ESC / outside click. Guarded for older Streamlit versions.
+        try:
+            dialog_decorator = st.dialog(
+                "Add Expense", on_dismiss=_close_add_expense
+            )
+        except TypeError:
+            dialog_decorator = st.dialog("Add Expense")
+
+        @dialog_decorator
         def _dialog() -> None:
             _add_expense_body(conn)
 

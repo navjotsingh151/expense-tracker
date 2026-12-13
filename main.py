@@ -50,7 +50,7 @@ def main() -> None:
         st.markdown("## Expense Tracker - Inc")
     with header_cols[1]:
         if st.button("Add Expense", type="primary", use_container_width=True):
-            st.session_state["show_add_expense"] = True
+            ui_components.add_expense_form(conn)
     with header_cols[2]:
         if st.button("Logout", use_container_width=True):
             for key in list(st.session_state.keys()):
@@ -63,11 +63,8 @@ def main() -> None:
     # Year selector plus month grid for the selected year
     selected_month = ui_components.render_year_month_picker(conn)
 
-    # Display modal form if triggered
     if st.session_state.pop("expense_added", False):
         st.success("Expense added.")
-    if st.session_state.get("show_add_expense"):
-        ui_components.add_expense_form(conn)
 
     # Yearly summary for the selected year (collapsed until opened)
     selected_year = st.session_state.get("selected_year")
