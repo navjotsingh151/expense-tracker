@@ -13,9 +13,8 @@ import streamlit as st
 
 
 def _debug(msg: str) -> None:
-    """Print and display a debug message."""
+    """Log to the server console only; never shown on the page."""
     print(msg)
-    st.write(msg)
 
 
 def _get_client() -> Optional[dropbox.Dropbox]:
@@ -45,14 +44,14 @@ def _get_client() -> Optional[dropbox.Dropbox]:
                 app_secret=app_secret,
             )
         except dropbox.exceptions.AuthError as exc:
-            _debug(f"DEBUG: Failed to authenticate with refresh token: {exc}")
+            _debug(f"Failed to authenticate with refresh token: {exc}")
             st.error("Dropbox authentication failed. Check refresh token settings.")
             return None
 
     if token:
         return dropbox.Dropbox(token)
 
-    _debug("DEBUG: No Dropbox credentials provided")
+    _debug("No Dropbox credentials provided")
     st.error("Dropbox credentials not provided.")
     return None
 
@@ -76,7 +75,7 @@ def upload_file(file, filename: str, folder_path: Optional[str] = None) -> Optio
     Optional[str]
         A shareable Dropbox URL if upload succeeds, otherwise ``None``.
     """
-    _debug(f"DEBUG: Starting upload of {filename}")
+    _debug(f"Starting upload of {filename}")
     dbx = _get_client()
     if dbx is None:
         return None
@@ -87,27 +86,27 @@ def upload_file(file, filename: str, folder_path: Optional[str] = None) -> Optio
         )
     folder_path = folder_path.strip("/")
     path = f"/{folder_path}/{filename}" if folder_path else f"/{filename}"
-    _debug(f"DEBUG: Upload path: {path}")
+    _debug(f"Upload path: {path}")
 
     try:
         dbx.files_upload(file.getvalue(), path, mode=dropbox.files.WriteMode("overwrite"))
-        _debug("DEBUG: Upload successful, creating shared link")
+        _debug("Upload successful, creating shared link")
         try:
             link = dbx.sharing_create_shared_link_with_settings(path).url
         except dropbox.exceptions.ApiError as exc:
             if exc.error.is_shared_link_already_exists():
                 link = dbx.sharing_list_shared_links(path=path).links[0].url
             else:
-                _debug(f"DEBUG: Failed to create shared link: {exc}")
+                _debug(f"Failed to create shared link: {exc}")
                 link = None
-        _debug(f"DEBUG: Shared link: {link}")
+        _debug(f"Shared link: {link}")
         return link
     except dropbox.exceptions.AuthError as exc:
-        _debug(f"DEBUG: Authentication failed during upload: {exc}")
+        _debug(f"Authentication failed during upload: {exc}")
         st.error("Dropbox authentication failed. Please reauthorize the app.")
         return None
     except dropbox.exceptions.ApiError as exc:
-        _debug(f"DEBUG: Upload failed with error: {exc}")
+        _debug(f"Upload failed with error: {exc}")
         print(f"ERROR: Failed to upload receipt: {exc}")
         st.error(f"Failed to upload receipt: {exc}")
         return None
