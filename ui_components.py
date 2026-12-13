@@ -374,29 +374,57 @@ def add_expense_form(conn) -> None:
             _rerun()
 
 
-def render_expense_table(df: pd.DataFrame) -> None:
-    """Display an HTML table of expenses and the total for the month."""
-    if df.empty:
+def render_expense_table(df: pd.DataFrame, month_label: str = "") -> None:
+    """Display expenses newest first, with category filter and receipt links."""
+    if df is None or df.empty:
         st.info("No expenses for this month.")
         return
-    df_display = df.copy()
-    df_display["date"] = pd.to_datetime(df_display["date"]).dt.strftime("%Y-%m-%d")
-    total = df_display["amount"].sum()
-    df_display.rename(
-        columns=lambda c: "".join(word.capitalize() for word in c.split("_")),
-        inplace=True,
+
+    display = df.copy()
+    display["date"] = pd.to_datetime(display["date"])
+    display = display.sort_values("date", ascending=False)
+
+    categories = sorted(display["category"].dropna().unique())
+    selected = st.multiselect(
+        "Filter by category", categories, default=categories,
+        key=f"table_filter_{month_label}",
     )
-    st.markdown(
-        """
-        <style>
-        table.expense-table {width: 100%; border-collapse: collapse;}
-        table.expense-table th {background-color: #f0f2f6; text-align: left;}
-        table.expense-table td, table.expense-table th {border: 1px solid #ddd; padding: 4px 8px;}
-        </style>
-        """,
-        unsafe_allow_html=True,
+    if selected:
+        display = display[display["category"].isin(selected)]
+    if display.empty:
+        st.info("No expenses match the selected categories.")
+        return
+
+    total = float(display["amount"].sum())
+    table = pd.DataFrame(
+        {
+            "Date": display["date"].dt.strftime("%Y-%m-%d"),
+            "Category": display["category"].str.title(),
+            "Amount": display["amount"].astype(float),
+            "Receipt": display.get("receipt_url"),
+        }
     )
-    st.markdown(
-        df_display.to_html(index=False, classes="expense-table"), unsafe_allow_html=True
+
+    column_config = None
+    if hasattr(st, "column_config"):
+        column_config = {
+            "Amount": st.column_config.NumberColumn(format="$%.2f"),
+            "Receipt": st.column_config.LinkColumn(
+                "Receipt", display_text="View receipt"
+            ),
+        }
+    st.dataframe(
+        table,
+        use_container_width=True,
+        hide_index=True,
+        column_config=column_config,
     )
-    st.markdown(f"**Total: ${total:.2f}**")
+    st.markdown(f"**Total: {_money(total)}** ({len(table)} expenses)")
+
+    csv_name = f"expenses-{month_label}.csv" if month_label else "expenses.csv"
+    st.download_button(
+        "Download CSV",
+        data=table.to_csv(index=False).encode("utf-8"),
+        file_name=csv_name,
+        mime="text/csv",
+    )

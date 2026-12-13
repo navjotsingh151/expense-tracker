@@ -83,7 +83,7 @@ def main() -> None:
         st.markdown("**Cumulative spending**")
         charts.plot_cumulative_chart(monthly_df)
     ui_components.render_monthly_summary(conn, selected_month, monthly_df)
-    ui_components.render_expense_table(monthly_df)
+    ui_components.render_expense_table(monthly_df, selected_month)
 
 
 if __name__ == "__main__":
