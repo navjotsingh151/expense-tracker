@@ -135,14 +135,14 @@ def get_expenses_by_month(conn: Client, month: str) -> pd.DataFrame:
     """Return expenses for a given month (MMM-YY)."""
 
     if not month:
-        return pd.DataFrame(columns=["date", "category", "amount"])
+        return pd.DataFrame(columns=["date", "category", "amount", "receipt_url"])
     start = datetime.strptime(month, "%b-%y")
     # Use the first day of the next month as an exclusive upper bound so
     # expenses on the final day of the selected month are included.
     end = (start + pd.offsets.MonthBegin(1)).to_pydatetime()
     resp = (
         conn.table("expenses")
-        .select("date, amount, categories(name)")
+        .select("date, amount, receipt_url, categories(name)")
         .gte("date", start.date().isoformat())
         .lt("date", end.date().isoformat())
         .order("date")
@@ -151,8 +151,9 @@ def get_expenses_by_month(conn: Client, month: str) -> pd.DataFrame:
     records = [
         {
             "date": r["date"],
-            "category": r.get("categories", {}).get("name"),
+            "category": (r.get("categories") or {}).get("name"),
             "amount": r["amount"],
+            "receipt_url": r.get("receipt_url"),
         }
         for r in resp.data or []
     ]
