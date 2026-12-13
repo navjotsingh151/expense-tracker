@@ -320,58 +320,75 @@ def render_monthly_summary(conn, month_label: str, df: pd.DataFrame) -> None:
         )
 
 
-def add_expense_form(conn) -> None:
-    """Render a form for adding a new expense."""
-    st.subheader("Add Expense")
-    with st.form("expense_form", clear_on_submit=True):
-        amount_str: str = st.text_input(
-            "Amount", value="", placeholder="Enter amount", key="amount_input"
-        )
-        categories = db_operations.get_categories(conn)
-        category = st.selectbox("Category", categories)
+def _add_expense_body(conn) -> None:
+    """Add-expense fields, shared by the dialog and the inline fallback."""
+    amount = st.number_input(
+        "Amount", min_value=0.0, step=0.01, format="%.2f", key="amount_input"
+    )
+    categories = db_operations.get_categories(conn)
+    category = st.selectbox("Category", categories)
+    with st.expander("Add a new category"):
         new_category = st.text_input("New Category (uppercase)")
-        add_cat = st.form_submit_button("Add Category")
-        if add_cat and new_category:
+        if st.button("Add Category") and new_category:
             added = db_operations.add_category(conn, new_category.strip().upper())
             if added:
                 st.success("Category added.")
             else:
                 st.warning("Category already exists.")
             _rerun()
-        date = st.date_input("Date of expense", dt.date.today())
-        receipt = st.file_uploader(
-            "Upload receipt", type=["png", "jpg", "jpeg", "pdf"]
+    date = st.date_input("Date of expense", dt.date.today())
+    receipt = st.file_uploader(
+        "Upload receipt", type=["png", "jpg", "jpeg", "pdf"]
+    )
+    if receipt is not None and receipt.type.startswith("image/"):
+        try:
+            st.image(receipt, caption=receipt.name, use_container_width=True)
+        except TypeError:  # older Streamlit
+            st.image(receipt, caption=receipt.name)
+
+    cols = st.columns(2)
+    with cols[0]:
+        submitted = st.button(
+            "Save Expense", type="primary", use_container_width=True
         )
-        submitted = st.form_submit_button("Save Expense")
-        cancel = st.form_submit_button("Cancel")
-        if submitted:
-            _debug("Save Expense clicked")
-            try:
-                cleaned = re.sub(r"[^0-9.]", "", amount_str)
-                amount = float(cleaned)
-                if amount <= 0:
-                    raise ValueError
-            except ValueError:
-                st.error("Please enter a valid amount greater than 0.")
-            else:
-                receipt_url = None
-                if receipt is not None:
-                    _debug(f"Uploading receipt {receipt.name}")
-                    extension = Path(receipt.name).suffix
-                    category_part = re.sub(r"[^A-Za-z0-9]+", "_", category.strip())
-                    date_part = date.strftime("%d-%m-%Y")
-                    amount_part = f"{amount:.2f}"
-                    filename = f"{category_part}-{date_part}:{amount_part}{extension}"
-                    receipt_url = dropbox_upload.upload_file(receipt, filename)
-                    _debug(f"Receipt URL returned: {receipt_url}")
-                db_operations.add_expense(conn, amount, category, date, receipt_url)
-                _debug("Expense saved to database")
-                st.success("Expense added.")
-                st.session_state["show_add_expense"] = False
-                _rerun()
-        elif cancel:
-            st.session_state["show_add_expense"] = False
-            _rerun()
+    with cols[1]:
+        cancel = st.button("Cancel", use_container_width=True)
+
+    if submitted:
+        if amount <= 0:
+            st.error("Please enter a valid amount greater than 0.")
+            return
+        receipt_url = None
+        if receipt is not None:
+            _debug(f"Uploading receipt {receipt.name}")
+            extension = Path(receipt.name).suffix
+            category_part = re.sub(r"[^A-Za-z0-9]+", "_", category.strip())
+            date_part = date.strftime("%d-%m-%Y")
+            amount_part = f"{amount:.2f}"
+            filename = f"{category_part}-{date_part}:{amount_part}{extension}"
+            receipt_url = dropbox_upload.upload_file(receipt, filename)
+            _debug(f"Receipt URL returned: {receipt_url}")
+        db_operations.add_expense(conn, amount, category, date, receipt_url)
+        _debug("Expense saved to database")
+        st.session_state["show_add_expense"] = False
+        st.session_state["expense_added"] = True
+        _rerun()
+    elif cancel:
+        st.session_state["show_add_expense"] = False
+        _rerun()
+
+
+def add_expense_form(conn) -> None:
+    """Render the add-expense dialog, falling back to inline on old versions."""
+    if hasattr(st, "dialog"):
+        @st.dialog("Add Expense")
+        def _dialog() -> None:
+            _add_expense_body(conn)
+
+        _dialog()
+    else:  # pragma: no cover - legacy fallback
+        st.subheader("Add Expense")
+        _add_expense_body(conn)
 
 
 def render_expense_table(df: pd.DataFrame, month_label: str = "") -> None:
