@@ -170,10 +170,43 @@ async function dropboxSharedLink(token: string, path: string): Promise<string | 
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return json(405, { error: "POST only" });
 
-  const agentSecret = Deno.env.get("AGENT_SECRET") ?? "";
   const presented = req.headers.get("x-agent-secret") ?? "";
-  if (!agentSecret || !timingSafeEqual(presented, agentSecret)) {
-    return json(401, { error: "unauthorized" });
+  if (!presented) return json(401, { error: "unauthorized" });
+
+  // Per-user agent key first: hash the presented key and look up its owner.
+  // Legacy fallback: the shared AGENT_SECRET + OWNER_USER_ID (owner's Muse).
+  let ownerUserId = "";
+  try {
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(presented),
+    );
+    const keyHash = [...new Uint8Array(digest)]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    const rows = await supabaseRest(
+      "GET",
+      `agent_keys?select=id,user_id&key_hash=eq.${keyHash}&revoked_at=is.null`,
+    ) as Array<{ id: unknown; user_id: string }>;
+    if (rows.length) {
+      ownerUserId = rows[0].user_id;
+      // Best-effort last-used stamp; never block the upload on it.
+      supabaseRest("PATCH", `agent_keys?id=eq.${rows[0].id}`, {
+        last_used_at: new Date().toISOString(),
+      }).catch(() => {});
+    }
+  } catch {
+    // Fall through to legacy check below.
+  }
+  if (!ownerUserId) {
+    const agentSecret = Deno.env.get("AGENT_SECRET") ?? "";
+    if (!agentSecret || !timingSafeEqual(presented, agentSecret)) {
+      return json(401, { error: "unauthorized" });
+    }
+    ownerUserId = Deno.env.get("OWNER_USER_ID") ?? "";
+    if (!ownerUserId) {
+      return json(500, { error: "OWNER_USER_ID secret is not set" });
+    }
   }
 
   let form: FormData;
@@ -210,10 +243,7 @@ Deno.serve(async (req: Request) => {
 
   try {
     // Validate category and check duplicates BEFORE uploading anything.
-    const ownerUserId = Deno.env.get("OWNER_USER_ID") ?? "";
-    const ownerFilter = ownerUserId
-      ? `&user_id=eq.${encodeURIComponent(ownerUserId)}`
-      : "";
+    const ownerFilter = `&user_id=eq.${encodeURIComponent(ownerUserId)}`;
     const categories = await supabaseRest(
       "GET",
       `categories?select=id&name=eq.${encodeURIComponent(category)}${ownerFilter}`,
@@ -260,7 +290,7 @@ Deno.serve(async (req: Request) => {
         category_id: categoryId,
         date: expenseDate,
         receipt_url: receiptUrl,
-        user_id: ownerUserId || null,
+        user_id: ownerUserId,
         source: "muse",
       });
     } catch (e) {

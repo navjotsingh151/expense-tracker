@@ -63,6 +63,8 @@ def main() -> None:
             else:  # pragma: no cover - legacy fallback
                 st.experimental_rerun()
 
+    ui_components.render_agent_keys(conn, user_id)
+
     # Year selector plus month grid for the selected year
     selected_month = ui_components.render_year_month_picker(conn, user_id)
 
