@@ -63,7 +63,50 @@ def main() -> None:
             else:  # pragma: no cover - legacy fallback
                 st.experimental_rerun()
 
+    # Dropbox OAuth callback: ?code=...&state=<user_id>
+    _params = st.query_params if hasattr(st, "query_params") else {}
+    _code = _params.get("code")
+    _state = _params.get("state")
+    if _code and _state == user_id:
+        import os as _os
+        import urllib.parse as _up
+        import urllib.request as _ur
+        import json as _json
+
+        _app_url = (
+            st.secrets.get("APP_URL")
+            or _os.getenv("APP_URL")
+            or "https://exp-tracker.streamlit.app"
+        )
+        _data = _up.urlencode(
+            {
+                "code": _code,
+                "grant_type": "authorization_code",
+                "redirect_uri": _app_url,
+                "client_id": st.secrets.get("DROPBOX_APP_KEY")
+                or _os.getenv("DROPBOX_APP_KEY"),
+                "client_secret": st.secrets.get("DROPBOX_APP_SECRET")
+                or _os.getenv("DROPBOX_APP_SECRET"),
+            }
+        ).encode()
+        try:
+            with _ur.urlopen(
+                "https://api.dropboxapi.com/oauth2/token", data=_data
+            ) as _resp:
+                _tok = _json.loads(_resp.read())
+            db_operations.save_dropbox_connection(
+                conn, user_id, _tok["refresh_token"]
+            )
+            st.success("Dropbox connected.")
+        except Exception as _exc:
+            st.error(f"Dropbox connect failed: {_exc}")
+        try:
+            st.query_params.clear()
+        except Exception:
+            pass
+
     ui_components.render_agent_keys(conn, user_id)
+    ui_components.render_dropbox_connect(conn, user_id)
 
     # Year selector plus month grid for the selected year
     selected_month = ui_components.render_year_month_picker(conn, user_id)

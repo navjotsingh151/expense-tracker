@@ -90,13 +90,13 @@ async function supabaseRest(
   return text ? JSON.parse(text) : null;
 }
 
-async function dropboxAccessToken(): Promise<string> {
+async function dropboxAccessToken(refreshToken: string): Promise<string> {
   const res = await fetch("https://api.dropboxapi.com/oauth2/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "refresh_token",
-      refresh_token: Deno.env.get("DROPBOX_REFRESH_TOKEN") ?? "",
+      refresh_token: refreshToken,
       client_id: Deno.env.get("DROPBOX_APP_KEY") ?? "",
       client_secret: Deno.env.get("DROPBOX_APP_SECRET") ?? "",
     }),
@@ -268,7 +268,25 @@ Deno.serve(async (req: Request) => {
     const folder = (Deno.env.get("DROPBOX_FOLDER_PATH") ?? "").replace(/^\/+|\/+$/g, "");
     const path = folder ? `/${folder}/${filename}` : `/${filename}`;
 
-    const token = await dropboxAccessToken();
+    // Receipts go to the user's own Dropbox. Owner-env fallback only for
+    // the owner account (OWNER_DROPBOX_USER_ID) until he connects his.
+    let userRefresh = "";
+    try {
+      const conns = await supabaseRest(
+        "GET",
+        `dropbox_connections?select=refresh_token_encrypted&user_id=eq.${encodeURIComponent(ownerUserId)}`,
+      ) as Array<{ refresh_token_encrypted: string }>;
+      if (conns.length) userRefresh = conns[0].refresh_token_encrypted;
+    } catch { /* fall through */ }
+    if (!userRefresh) {
+      if (ownerUserId === (Deno.env.get("OWNER_DROPBOX_USER_ID") ?? "")) {
+        userRefresh = Deno.env.get("DROPBOX_REFRESH_TOKEN") ?? "";
+      }
+    }
+    if (!userRefresh) {
+      return json(422, { error: "dropbox_not_connected" });
+    }
+    const token = await dropboxAccessToken(userRefresh);
     const bytes = new Uint8Array(await file.arrayBuffer());
     try {
       // "add" mode: an existing receipt with this name is never overwritten,
