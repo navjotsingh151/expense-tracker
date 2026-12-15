@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import secrets
 from datetime import datetime, date
 from typing import List, Optional
 
@@ -258,3 +259,36 @@ def get_expenses_by_year(
         for r in resp.data or []
     ]
     return pd.DataFrame(records, columns=["date", "category", "amount"])
+
+
+def _hash_agent_key(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def create_agent_key(conn: Client, user_id: str, label: str = "Muse") -> str:
+    """Generate a per-user Muse key; only its hash is stored.
+
+    Returns the plaintext key once -- it cannot be shown again.
+    """
+    key = "etk_" + secrets.token_urlsafe(32)
+    conn.table("agent_keys").insert(
+        {"user_id": user_id, "key_hash": _hash_agent_key(key), "label": label}
+    ).execute()
+    return key
+
+
+def list_agent_keys(conn: Client, user_id: str) -> list:
+    resp = (
+        conn.table("agent_keys")
+        .select("id,label,created_at,last_used_at,revoked_at")
+        .eq("user_id", user_id)
+        .order("created_at")
+        .execute()
+    )
+    return resp.data or []
+
+
+def revoke_agent_key(conn: Client, user_id: str, key_id: str) -> None:
+    conn.table("agent_keys").update(
+        {"revoked_at": datetime.utcnow().isoformat() + "Z"}
+    ).eq("id", key_id).eq("user_id", user_id).execute()

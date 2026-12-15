@@ -514,3 +514,36 @@ def render_expense_table(df: pd.DataFrame, month_label: str = "") -> None:
         file_name=csv_name,
         mime="text/csv",
     )
+
+
+def render_agent_keys(conn, user_id) -> None:
+    """Self-serve Muse key management (generate / revoke)."""
+    with st.expander("Muse upload key"):
+        st.caption(
+            "Generate a key, then paste it into your Muse's secure vault. "
+            "Receipts your Muse sends with this key land in your dashboard. "
+            "The key is shown once -- only a hash is stored."
+        )
+        if st.button("Generate Muse key"):
+            try:
+                new_key = db_operations.create_agent_key(conn, user_id)
+                st.session_state["new_agent_key"] = new_key
+            except Exception as exc:
+                st.error(f"Could not create key: {exc}")
+        if st.session_state.get("new_agent_key"):
+            st.code(st.session_state["new_agent_key"])
+            st.warning("Copy it now -- it will not be shown again.")
+        try:
+            keys = db_operations.list_agent_keys(conn, user_id)
+        except Exception:
+            keys = []
+        for k in keys:
+            cols = st.columns([3, 2, 1])
+            status = "revoked" if k.get("revoked_at") else "active"
+            cols[0].write(f"{k.get('label') or 'Muse'} -- {status}")
+            cols[1].write(f"created {str(k.get('created_at'))[:10]}")
+            if not k.get("revoked_at") and cols[2].button(
+                "Revoke", key=f"revoke_{k['id']}"
+            ):
+                db_operations.revoke_agent_key(conn, user_id, k["id"])
+                st.rerun()
