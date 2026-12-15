@@ -66,12 +66,57 @@ def validate_user(conn: Client, username: str, password: str) -> bool:
         return False
 
 
-def add_category(conn: Client, name: str) -> bool:
+def sign_up(conn: Client, email: str, password: str) -> Optional[str]:
+    """Create a Supabase Auth account; return the new user id or None.
+
+    Also seeds the default category list for the new user. If email
+    confirmation is enabled in Supabase, the user must confirm before
+    signing in; the id is still returned when available.
+    """
+    try:
+        resp = conn.auth.sign_up({"email": email, "password": password})
+    except Exception:
+        return None
+    user = getattr(resp, "user", None)
+    if not user:
+        return None
+    try:
+        conn.rpc("seed_default_categories", {"p_user_id": user.id}).execute()
+    except Exception:
+        pass
+    return user.id
+
+
+def sign_in(conn: Client, email: str, password: str) -> Optional[str]:
+    """Sign in with Supabase Auth; return the user id or None."""
+    try:
+        resp = conn.auth.sign_in_with_password(
+            {"email": email, "password": password}
+        )
+    except Exception:
+        return None
+    user = getattr(resp, "user", None)
+    return user.id if user else None
+
+
+def sign_out(conn: Client) -> None:
+    """Sign out of Supabase Auth, ignoring errors."""
+    try:
+        conn.auth.sign_out()
+    except Exception:
+        pass
+
+
+def add_category(
+    conn: Client, name: str, user_id: Optional[str] = None
+) -> bool:
     """Insert a new category in uppercase if it does not already exist."""
 
     name = name.upper()
     try:
-        conn.table("categories").insert({"name": name}).execute()
+        conn.table("categories").insert(
+            {"name": name, "user_id": user_id}
+        ).execute()
         return True
     except Exception:
         # A uniqueness violation (or any other error) results in False to
@@ -79,10 +124,15 @@ def add_category(conn: Client, name: str) -> bool:
         return False
 
 
-def get_categories(conn: Client) -> List[str]:
+def get_categories(
+    conn: Client, user_id: Optional[str] = None
+) -> List[str]:
     """Return a list of existing categories sorted alphabetically."""
 
-    resp = conn.table("categories").select("name").order("name").execute()
+    query = conn.table("categories").select("name")
+    if user_id:
+        query = query.eq("user_id", user_id)
+    resp = query.order("name").execute()
     return [row["name"] for row in resp.data or []]
 
 
@@ -92,16 +142,19 @@ def add_expense(
     category: str,
     expense_date: date,
     receipt_url: Optional[str],
+    user_id: Optional[str] = None,
+    source: str = "dashboard",
 ) -> None:
     """Insert a new expense into the database."""
 
-    result = (
+    query = (
         conn.table("categories")
         .select("id")
         .eq("name", category.upper())
-        .single()
-        .execute()
     )
+    if user_id:
+        query = query.eq("user_id", user_id)
+    result = query.single().execute()
     if not result.data:
         raise ValueError("Category does not exist.")
     category_id = result.data["id"]
@@ -111,14 +164,21 @@ def add_expense(
             "category_id": category_id,
             "date": expense_date.isoformat(),
             "receipt_url": receipt_url,
+            "user_id": user_id,
+            "source": source,
         }
     ).execute()
 
 
-def get_month_totals(conn: Client) -> pd.DataFrame:
+def get_month_totals(
+    conn: Client, user_id: Optional[str] = None
+) -> pd.DataFrame:
     """Return a DataFrame with months and their total expenses."""
 
-    resp = conn.table("expenses").select("date, amount").execute()
+    query = conn.table("expenses").select("date, amount")
+    if user_id:
+        query = query.eq("user_id", user_id)
+    resp = query.execute()
     df = pd.DataFrame(resp.data)
     if df.empty:
         return df
@@ -131,7 +191,9 @@ def get_month_totals(conn: Client) -> pd.DataFrame:
     return grouped[["month", "total"]]
 
 
-def get_expenses_by_month(conn: Client, month: str) -> pd.DataFrame:
+def get_expenses_by_month(
+    conn: Client, month: str, user_id: Optional[str] = None
+) -> pd.DataFrame:
     """Return expenses for a given month (MMM-YY)."""
 
     if not month:
@@ -140,14 +202,15 @@ def get_expenses_by_month(conn: Client, month: str) -> pd.DataFrame:
     # Use the first day of the next month as an exclusive upper bound so
     # expenses on the final day of the selected month are included.
     end = (start + pd.offsets.MonthBegin(1)).to_pydatetime()
-    resp = (
+    query = (
         conn.table("expenses")
         .select("date, amount, receipt_url, categories(name)")
         .gte("date", start.date().isoformat())
         .lt("date", end.date().isoformat())
-        .order("date")
-        .execute()
     )
+    if user_id:
+        query = query.eq("user_id", user_id)
+    resp = query.order("date").execute()
     records = [
         {
             "date": r["date"],
@@ -160,18 +223,21 @@ def get_expenses_by_month(conn: Client, month: str) -> pd.DataFrame:
     return pd.DataFrame(records)
 
 
-def get_expenses_by_year(conn: Client, year: int) -> pd.DataFrame:
+def get_expenses_by_year(
+    conn: Client, year: int, user_id: Optional[str] = None
+) -> pd.DataFrame:
     """Return all expenses in a calendar year with category names."""
     start = date(year, 1, 1)
     end = date(year + 1, 1, 1)
-    resp = (
+    query = (
         conn.table("expenses")
         .select("date, amount, categories(name)")
         .gte("date", start.isoformat())
         .lt("date", end.isoformat())
-        .order("date")
-        .execute()
     )
+    if user_id:
+        query = query.eq("user_id", user_id)
+    resp = query.order("date").execute()
     records = [
         {
             "date": r["date"],

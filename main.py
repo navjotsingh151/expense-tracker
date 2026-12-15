@@ -44,15 +44,18 @@ def main() -> None:
         ui_components.render_login(conn)
         return
 
+    user_id = st.session_state.get("user_id")
+
     # Header row: title left, actions right
     header_cols = st.columns([5, 1, 1])
     with header_cols[0]:
         st.markdown("## Expense Tracker - Inc")
     with header_cols[1]:
         if st.button("Add Expense", type="primary", use_container_width=True):
-            ui_components.add_expense_form(conn)
+            ui_components.add_expense_form(conn, user_id)
     with header_cols[2]:
         if st.button("Logout", use_container_width=True):
+            db_operations.sign_out(conn)
             for key in list(st.session_state.keys()):
                 del st.session_state[key]
             if hasattr(st, "rerun"):
@@ -61,7 +64,7 @@ def main() -> None:
                 st.experimental_rerun()
 
     # Year selector plus month grid for the selected year
-    selected_month = ui_components.render_year_month_picker(conn)
+    selected_month = ui_components.render_year_month_picker(conn, user_id)
 
     if st.session_state.pop("expense_added", False):
         st.success("Expense added.")
@@ -69,11 +72,13 @@ def main() -> None:
     # Yearly summary for the selected year (collapsed until opened)
     selected_year = st.session_state.get("selected_year")
     if selected_year:
-        ui_components.render_yearly_summary(conn, int(selected_year))
+        ui_components.render_yearly_summary(conn, int(selected_year), user_id)
 
     # Fetch and display data for the selected month
-    monthly_df = db_operations.get_expenses_by_month(conn, selected_month)
-    ui_components.render_kpi_cards(conn, selected_month, monthly_df)
+    monthly_df = db_operations.get_expenses_by_month(
+        conn, selected_month, user_id
+    )
+    ui_components.render_kpi_cards(conn, selected_month, monthly_df, user_id)
     chart_cols = st.columns(2)
     with chart_cols[0]:
         st.markdown("**Spending by category**")
@@ -81,7 +86,9 @@ def main() -> None:
     with chart_cols[1]:
         st.markdown("**Cumulative spending**")
         charts.plot_cumulative_chart(monthly_df)
-    ui_components.render_monthly_summary(conn, selected_month, monthly_df)
+    ui_components.render_monthly_summary(
+        conn, selected_month, monthly_df, user_id
+    )
     ui_components.render_expense_table(monthly_df, selected_month)
 
 
