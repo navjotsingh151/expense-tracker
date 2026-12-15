@@ -29,20 +29,45 @@ def _rerun() -> None:
 
 
 def render_login(conn: Client) -> None:
-    """Display a login form and set session state on success."""
+    """Display login / sign-up forms and set session state on success."""
 
     _, center, _ = st.columns([1, 2, 1])
     with center:
-        st.subheader("Login")
-        username = st.text_input("Username")
-        password = st.text_input("Password", type="password")
-        if st.button("Login"):
-            if db_operations.validate_user(conn, username, password):
-                st.session_state["authenticated"] = True
-                st.session_state["username"] = username
-                _rerun()
-            else:
-                st.error("Invalid credentials")
+        login_tab, signup_tab = st.tabs(["Login", "Sign up"])
+        with login_tab:
+            email = st.text_input("Email", key="login_email")
+            password = st.text_input(
+                "Password", type="password", key="login_password"
+            )
+            if st.button("Login", type="primary"):
+                user_id = db_operations.sign_in(conn, email.strip(), password)
+                if user_id:
+                    st.session_state["authenticated"] = True
+                    st.session_state["user_id"] = user_id
+                    st.session_state["username"] = email.strip()
+                    _rerun()
+                else:
+                    st.error("Invalid email or password.")
+        with signup_tab:
+            new_email = st.text_input("Email", key="signup_email")
+            new_password = st.text_input(
+                "Password (min 6 characters)",
+                type="password",
+                key="signup_password",
+            )
+            if st.button("Create account", type="primary"):
+                if len(new_password) < 6:
+                    st.error("Password must be at least 6 characters.")
+                elif db_operations.sign_up(
+                    conn, new_email.strip(), new_password
+                ):
+                    st.success(
+                        "Account created. If email confirmation is on, "
+                        "confirm from your inbox, then log in."
+                    )
+                else:
+                    st.error("Could not create account. Try logging in.")
+
 
 MONTH_NAMES = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -63,7 +88,7 @@ def _month_label(year: int, month: int) -> str:
     return dt.date(year, month, 1).strftime("%b-%y")
 
 
-def render_year_month_picker(conn) -> Optional[str]:
+def render_year_month_picker(conn, user_id=None) -> Optional[str]:
     """Render a year selector plus a 12-month grid.
 
     Only the selected year's months are shown, so the home page stays the
@@ -71,7 +96,7 @@ def render_year_month_picker(conn) -> Optional[str]:
     expenses are visible but disabled. Returns the selected month as a
     ``MMM-YY`` label, matching ``db_operations.get_expenses_by_month``.
     """
-    months_df = db_operations.get_month_totals(conn)
+    months_df = db_operations.get_month_totals(conn, user_id)
 
     totals = {}
     if months_df is not None and not months_df.empty:
@@ -170,7 +195,7 @@ def _category_breakdown(df: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def render_kpi_cards(conn, month_label: str, df: pd.DataFrame) -> None:
+def render_kpi_cards(conn, month_label: str, df: pd.DataFrame, user_id=None) -> None:
     """At-a-glance KPI cards for the selected month."""
     parsed = _parse_month_label(month_label)
     total = float(df["amount"].sum()) if df is not None and not df.empty else 0.0
@@ -181,7 +206,7 @@ def render_kpi_cards(conn, month_label: str, df: pd.DataFrame) -> None:
         prev_year = parsed.year - (1 if parsed.month == 1 else 0)
         prev_month = 12 if parsed.month == 1 else parsed.month - 1
         prev_df = db_operations.get_expenses_by_month(
-            conn, _month_label(prev_year, prev_month)
+            conn, _month_label(prev_year, prev_month), user_id
         )
         prev_total = float(prev_df["amount"].sum()) if not prev_df.empty else 0.0
         if prev_total:
@@ -207,10 +232,10 @@ def render_kpi_cards(conn, month_label: str, df: pd.DataFrame) -> None:
     cols[3].metric("Top category", top_label, delta=top_delta, delta_color="off")
 
 
-def render_yearly_summary(conn, year: int) -> None:
+def render_yearly_summary(conn, year: int, user_id=None) -> None:
     """Expandable yearly expense summary for the selected year."""
     with st.expander(f"{year} yearly summary"):
-        df = db_operations.get_expenses_by_year(conn, year)
+        df = db_operations.get_expenses_by_year(conn, year, user_id)
         if df.empty:
             st.info(f"No expenses recorded in {year}.")
             return
@@ -262,7 +287,7 @@ def render_yearly_summary(conn, year: int) -> None:
         )
 
 
-def render_monthly_summary(conn, month_label: str, df: pd.DataFrame) -> None:
+def render_monthly_summary(conn, month_label: str, df: pd.DataFrame, user_id=None) -> None:
     """Expandable summary details for the selected month."""
     parsed = _parse_month_label(month_label)
     title = (
@@ -285,7 +310,7 @@ def render_monthly_summary(conn, month_label: str, df: pd.DataFrame) -> None:
             prev_year = parsed.year - (1 if parsed.month == 1 else 0)
             prev_month = 12 if parsed.month == 1 else parsed.month - 1
             prev_df = db_operations.get_expenses_by_month(
-                conn, _month_label(prev_year, prev_month)
+                conn, _month_label(prev_year, prev_month), user_id
             )
             prev_total = float(prev_df["amount"].sum()) if not prev_df.empty else 0.0
             if prev_total:
@@ -344,21 +369,23 @@ def _rerun_app() -> None:
         _rerun()
 
 
-def _add_expense_body(conn) -> None:
+def _add_expense_body(conn, user_id=None) -> None:
     """Add-expense fields, shared by the dialog and the inline fallback."""
     nonce = st.session_state.get("add_expense_nonce", 0)
     amount = st.number_input(
         "Amount", min_value=0.0, step=0.01, format="%.2f",
         key=f"amount_input_{nonce}",
     )
-    categories = db_operations.get_categories(conn)
+    categories = db_operations.get_categories(conn, user_id)
     category = st.selectbox("Category", categories, key=f"category_input_{nonce}")
     with st.expander("Add a new category"):
         new_category = st.text_input(
             "New Category (uppercase)", key=f"new_category_input_{nonce}"
         )
         if st.button("Add Category") and new_category:
-            added = db_operations.add_category(conn, new_category.strip().upper())
+            added = db_operations.add_category(
+                conn, new_category.strip().upper(), user_id
+            )
             if added:
                 st.success("Category added.")
             else:
@@ -399,7 +426,9 @@ def _add_expense_body(conn) -> None:
             filename = f"{category_part}-{date_part}:{amount_part}{extension}"
             receipt_url = dropbox_upload.upload_file(receipt, filename)
             _debug(f"Receipt URL returned: {receipt_url}")
-        db_operations.add_expense(conn, amount, category, date, receipt_url)
+        db_operations.add_expense(
+            conn, amount, category, date, receipt_url, user_id
+        )
         _debug("Expense saved to database")
         _close_add_expense()
         st.session_state["expense_added"] = True
@@ -409,7 +438,7 @@ def _add_expense_body(conn) -> None:
         _rerun_app()
 
 
-def add_expense_form(conn) -> None:
+def add_expense_form(conn, user_id=None) -> None:
     """Render the add-expense dialog, falling back to inline on old versions."""
     if hasattr(st, "dialog"):
         # on_dismiss resets the fields when the popup is closed via
@@ -423,12 +452,12 @@ def add_expense_form(conn) -> None:
 
         @dialog_decorator
         def _dialog() -> None:
-            _add_expense_body(conn)
+            _add_expense_body(conn, user_id)
 
         _dialog()
     else:  # pragma: no cover - legacy fallback
         st.subheader("Add Expense")
-        _add_expense_body(conn)
+        _add_expense_body(conn, user_id)
 
 
 def render_expense_table(df: pd.DataFrame, month_label: str = "") -> None:
