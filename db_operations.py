@@ -73,8 +73,19 @@ def sign_up(conn: Client, email: str, password: str) -> Optional[str]:
     confirmation is enabled in Supabase, the user must confirm before
     signing in; the id is still returned when available.
     """
+    app_url = (
+        st.secrets.get("APP_URL")
+        or os.getenv("APP_URL")
+        or "https://exp-tracker.streamlit.app"
+    )
     try:
-        resp = conn.auth.sign_up({"email": email, "password": password})
+        resp = conn.auth.sign_up(
+            {
+                "email": email,
+                "password": password,
+                "options": {"email_redirect_to": app_url},
+            }
+        )
     except Exception:
         return None
     user = getattr(resp, "user", None)

@@ -8,6 +8,10 @@ Order matters. Do not merge `feature/multi-tenant-auth` before step 2.
    `supabase/migrations/001_multi_tenant.sql` → Run. It only adds
    columns/tables/policies; existing rows keep working.
 3. **Auth settings**: Supabase → Authentication → Providers → Email on.
+   Authentication → URL Configuration → Site URL
+   `https://exp-tracker.streamlit.app`, Redirect URLs add
+   `https://exp-tracker.streamlit.app/**` (otherwise confirmation
+   emails redirect to localhost).
    Decide email confirmation: ON is safer for public signup; OFF is
    smoother for a hand-onboarded first user.
 4. **Merge the branch** and reboot the Streamlit app if needed.
