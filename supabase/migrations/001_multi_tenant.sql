@@ -115,6 +115,17 @@ $$;
 -- Replace the email, uncomment, and run once so your existing expenses and
 -- categories belong to your new Supabase Auth user:
 --
+-- Signing up seeds the same 19 categories, so first delete the seeded
+-- copies that duplicate a legacy category (they have no expenses yet),
+-- otherwise claiming the legacy rows hits the unique (user_id, name) index:
+--
+-- delete from public.categories seeded
+-- where seeded.user_id = (select id from auth.users where email = 'you@example.com')
+--   and exists (
+--       select 1 from public.categories legacy
+--       where legacy.user_id is null and legacy.name = seeded.name
+--   );
+--
 -- update public.expenses
 -- set user_id = (select id from auth.users where email = 'you@example.com')
 -- where user_id is null;
