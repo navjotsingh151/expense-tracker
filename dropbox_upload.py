@@ -17,7 +17,7 @@ def _debug(msg: str) -> None:
     print(msg)
 
 
-def _get_client() -> Optional[dropbox.Dropbox]:
+def _get_client(refresh_token_override: Optional[str] = None) -> Optional[dropbox.Dropbox]:
     """Create a Dropbox client from configuration.
 
     The helper prefers the refresh-token flow when ``DROPBOX_REFRESH_TOKEN`` and
@@ -27,9 +27,9 @@ def _get_client() -> Optional[dropbox.Dropbox]:
     ``st.secrets`` or environment variables.
     """
 
-    refresh_token = st.secrets.get("DROPBOX_REFRESH_TOKEN") or os.getenv(
+    refresh_token = refresh_token_override or st.secrets.get(
         "DROPBOX_REFRESH_TOKEN"
-    )
+    ) or os.getenv("DROPBOX_REFRESH_TOKEN")
     app_key = st.secrets.get("DROPBOX_APP_KEY") or os.getenv("DROPBOX_APP_KEY")
     app_secret = st.secrets.get("DROPBOX_APP_SECRET") or os.getenv(
         "DROPBOX_APP_SECRET"
@@ -56,7 +56,7 @@ def _get_client() -> Optional[dropbox.Dropbox]:
     return None
 
 
-def upload_file(file, filename: str, folder_path: Optional[str] = None) -> Optional[str]:
+def upload_file(file, filename: str, folder_path: Optional[str] = None, refresh_token: Optional[str] = None) -> Optional[str]:
     """Upload a file to Dropbox and return a shareable link.
 
     Parameters
@@ -76,7 +76,7 @@ def upload_file(file, filename: str, folder_path: Optional[str] = None) -> Optio
         A shareable Dropbox URL if upload succeeds, otherwise ``None``.
     """
     _debug(f"Starting upload of {filename}")
-    dbx = _get_client()
+    dbx = _get_client(refresh_token)
     if dbx is None:
         return None
 

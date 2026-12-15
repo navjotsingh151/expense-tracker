@@ -424,7 +424,17 @@ def _add_expense_body(conn, user_id=None) -> None:
             date_part = date.strftime("%d-%m-%Y")
             amount_part = f"{amount:.2f}"
             filename = f"{category_part}-{date_part}:{amount_part}{extension}"
-            receipt_url = dropbox_upload.upload_file(receipt, filename)
+            user_refresh = None
+            if user_id:
+                try:
+                    conn_row = db_operations.get_dropbox_connection(conn, user_id)
+                    if conn_row:
+                        user_refresh = conn_row.get("refresh_token_encrypted")
+                except Exception:
+                    user_refresh = None
+            receipt_url = dropbox_upload.upload_file(
+                receipt, filename, refresh_token=user_refresh
+            )
             _debug(f"Receipt URL returned: {receipt_url}")
         db_operations.add_expense(
             conn, amount, category, date, receipt_url, user_id
@@ -547,3 +557,46 @@ def render_agent_keys(conn, user_id) -> None:
             ):
                 db_operations.revoke_agent_key(conn, user_id, k["id"])
                 st.rerun()
+
+
+def render_dropbox_connect(conn, user_id) -> None:
+    """Connect-your-own-Dropbox section (OAuth, app-folder access)."""
+    import os as _os
+    import urllib.parse as _up
+
+    with st.expander("Your Dropbox"):
+        try:
+            row = db_operations.get_dropbox_connection(conn, user_id)
+        except Exception:
+            row = None
+        if row:
+            st.success("Dropbox connected -- receipts go to your own Dropbox.")
+            if st.button("Disconnect Dropbox"):
+                db_operations.delete_dropbox_connection(conn, user_id)
+                st.rerun()
+            return
+        app_key = st.secrets.get("DROPBOX_APP_KEY") or _os.getenv("DROPBOX_APP_KEY")
+        app_url = (
+            st.secrets.get("APP_URL")
+            or _os.getenv("APP_URL")
+            or "https://exp-tracker.streamlit.app"
+        )
+        if not app_key:
+            st.warning("Dropbox app key not configured.")
+            return
+        params = _up.urlencode(
+            {
+                "client_id": app_key,
+                "response_type": "code",
+                "token_access_type": "offline",
+                "redirect_uri": app_url,
+                "state": user_id,
+            }
+        )
+        st.caption(
+            "Connect your Dropbox so receipts are stored in your account, "
+            "in the app folder only."
+        )
+        st.markdown(
+            f"[Connect Dropbox](https://www.dropbox.com/oauth2/authorize?{params})"
+        )

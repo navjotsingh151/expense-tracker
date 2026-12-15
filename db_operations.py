@@ -292,3 +292,25 @@ def revoke_agent_key(conn: Client, user_id: str, key_id: str) -> None:
     conn.table("agent_keys").update(
         {"revoked_at": datetime.utcnow().isoformat() + "Z"}
     ).eq("id", key_id).eq("user_id", user_id).execute()
+
+
+def get_dropbox_connection(conn: Client, user_id: str):
+    resp = (
+        conn.table("dropbox_connections")
+        .select("user_id,refresh_token_encrypted,folder_path,connected_at")
+        .eq("user_id", user_id)
+        .execute()
+    )
+    return resp.data[0] if resp.data else None
+
+
+def save_dropbox_connection(conn: Client, user_id: str, refresh_token: str) -> None:
+    # Interim: stored as-is in the encrypted-named column; add real
+    # encryption (Fernet with a server secret) before charging strangers.
+    conn.table("dropbox_connections").upsert(
+        {"user_id": user_id, "refresh_token_encrypted": refresh_token}
+    ).execute()
+
+
+def delete_dropbox_connection(conn: Client, user_id: str) -> None:
+    conn.table("dropbox_connections").delete().eq("user_id", user_id).execute()
